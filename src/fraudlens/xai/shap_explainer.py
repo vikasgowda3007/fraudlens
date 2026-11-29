@@ -28,7 +28,7 @@ class ShapExplainer:
         self._explainer = shap.TreeExplainer(detector.clf)
 
     def explain(self, X: pd.DataFrame, top_k: int = 5) -> list[list[Contribution]]:
-        X = X[FEATURE_NAMES]
+        X = self.detector._prep(X)
         vals = np.asarray(self._explainer.shap_values(X))
         out = []
         for i in range(len(X)):

@@ -13,7 +13,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 async function load(){const r=await (await fetch('/alerts')).json();
  document.querySelector('#t tbody').innerHTML=r.map(a=>`<tr><td>${esc(a.account_pseudonym)}</td>
  <td class="${esc(a.risk_band)}">${esc(a.risk_band)} (${esc(a.risk_score)})</td><td>${esc(a.rationale)}<br><small>XGBoost-component drivers: ${esc(a.drivers.map(d=>d.feature).join(', '))} · score = ${esc(a.score_components?a.score_components.xgboost_weighted:'')} (0.8×XGBoost) + ${esc(a.score_components?a.score_components.anomaly_weighted:'')} (0.2×anomaly) · ${esc(a.rationale_source)}</small></td>
- <td>${a.phishing_context?'yes':'-'}</td><td>${esc(a.feedback)||['confirmed_fraud','false_positive','needs_review'].map(v=>`<button onclick="fb('${esc(a.alert_id)}','${v}')">${v}</button>`).join('')}</td></tr>`).join('')}
+ <td>${a.phishing_context?'yes':'-'}</td><td>${a.feedback?`<b>${esc(a.feedback)}</b><br><small>revise:</small><br>`:''}${['confirmed_fraud','false_positive','needs_review'].filter(v=>v!==a.feedback).map(v=>`<button onclick="fb('${esc(a.alert_id)}','${v}')">${v}</button>`).join('')}</td></tr>`).join('')}
 async function send(){await fetch('/score',{method:'POST',headers:{'content-type':'application/json'},body:document.getElementById('tx').value});load()}
 async function fb(id,v){await fetch('/feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({alert_id:id,verdict:v})});load()}
 load();

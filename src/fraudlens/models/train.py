@@ -36,7 +36,7 @@ def run(df, seed: int = 42, out_dir: str | Path | None = None, temporal: bool = 
         Xtr, Xva, ytr, yva = train_test_split(Xtr, ytr, test_size=0.2, stratify=ytr, random_state=seed)
     if drop_features:  # ablation: neutralize columns (constant 0) so the schema stays fixed
         Xtr, Xva, Xte = (a.assign(**{c: 0.0 for c in drop_features}) for a in (Xtr, Xva, Xte))
-    det = FraudDetector(seed=seed).fit(Xtr, ytr)
+    det = FraudDetector(seed=seed, neutralized=tuple(drop_features or ())).fit(Xtr, ytr)
     det.threshold = best_f1_threshold(yva, det.score(Xva))
     report = {
         "blended": classification_report(yte, det.score(Xte), det.threshold),

@@ -69,3 +69,17 @@ def test_service_serves_saved_artifact(tmp_path):  # D6
     run(generate_synthetic(6000), out_dir=tmp_path)
     svc = FraudService(model_path=str(tmp_path / "detector.joblib"))
     assert svc.model_source == "artifact:detector.joblib"
+
+
+def test_realtime_model_ignores_post_transaction_values():  # D2: served real-time artifact
+    from fraudlens.models.train import run
+    from fraudlens.models.detector import FraudDetector
+    import tempfile, pathlib
+    df = generate_synthetic(6000, seed=3)
+    with tempfile.TemporaryDirectory() as d:
+        run(df, out_dir=d, drop_features=POST_TRANSACTION)
+        det = FraudDetector.load(pathlib.Path(d) / "detector.joblib")
+    assert set(det.neutralized) == set(POST_TRANSACTION)
+    X = build_features(df).head(50)
+    shifted = X.assign(newbalanceOrig=X.newbalanceOrig + 1e6, orig_balance_error=123.0, orig_drained=1)
+    assert np.allclose(det.score(X), det.score(shifted))
