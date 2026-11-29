@@ -26,6 +26,7 @@ class Transaction(BaseModel):
     oldbalanceDest: float = Field(ge=0)
     newbalanceDest: float = Field(ge=0)
     message: str | None = Field(default=None, max_length=2000, description="optional SMS/email text received by the customer")
+    use_llm: bool = Field(default=False, description="narrate with the local LLM if loaded (template otherwise)")
 
 
 class Feedback(BaseModel):
@@ -45,8 +46,8 @@ def create_app(service: FraudService | None = None) -> FastAPI:
     @app.post("/score")
     def score(tx: Transaction):
         d = tx.model_dump()
-        msg = d.pop("message")
-        return app.state.svc.score_transaction(d, msg)
+        msg, use_llm = d.pop("message"), d.pop("use_llm")
+        return app.state.svc.score_transaction(d, msg, use_llm)
 
     @app.get("/alerts")
     def alerts(flagged_only: bool = True, limit: int = 50):
@@ -57,6 +58,25 @@ def create_app(service: FraudService | None = None) -> FastAPI:
         if not app.state.svc.add_feedback(fb.alert_id, fb.verdict, fb.reviewer):
             raise HTTPException(404, "unknown alert_id")
         return {"ok": True}
+
+    @app.get("/alerts/{alert_id}")
+    def alert(alert_id: str):
+        a = app.state.svc.get_alert(alert_id)
+        if a is None:
+            raise HTTPException(404, "unknown alert_id")
+        return a
+
+    @app.get("/config")
+    def config():
+        return app.state.svc.config()
+
+    @app.get("/stats")
+    def stats():
+        return app.state.svc.stats()
+
+    @app.post("/llm/load")
+    def llm_load():
+        return {"status": app.state.svc.local_llm.load_async()}
 
     @app.get("/alerts/{alert_id}/history")
     def history(alert_id: str):

@@ -28,6 +28,21 @@ Pipeline: PaySim-schema data -> features + anonymization -> XGBoost + IsolationF
     python -m fraudlens.models.train --realtime   # pre-transaction (real-time) feature set only
     FRAUDLENS_MODEL=artifacts/detector.joblib uvicorn fraudlens.api.app:app   # serve the evaluated artifact
 
+## Analyst dashboard
+Open `http://127.0.0.1:8000/` after starting the API. Pick a quick scenario (A account takeover, B everyday
+payment, C legitimate cash-out), press **Score** (Ctrl/Cmd+Enter), and read the risk gauge, score breakdown
+(0.8 x XGBoost + 0.2 x anomaly), SHAP drivers, rationale, phishing and privacy notes. Record a verdict with your
+name; every verdict is kept in the audit trail. The alert queue filters by flagged / awaiting review / reviewed.
+`?theme=dark` or `?theme=light` forces a theme; `#alert=<id>` opens a specific alert.
+
+Optional local LLM rationale (Qwen2.5-0.5B-Instruct, ~1 GB download on first use):
+
+    pip install -e ".[llm]"
+    FRAUDLENS_LLM=preload uvicorn fraudlens.api.app:app --port 8000   # or use "Load Qwen model" in the UI
+
+LLM text is checked by the output guard (identifiers, numbers, account-action advice, flags and risk level that
+contradict the evidence) and falls back to the deterministic template if rejected.
+
 ## Experiments (scripts behind the final report)
 `experiments/exp_ablation_seeds.py`, `exp_shap_lime_phishing_demo.py`, `exp_local_llm_guard.py`, `make_figures.py`
 reproduce Sections 5.6-5.7 of the report; `exp_realtime_and_parity.py` adds the post-review checks.

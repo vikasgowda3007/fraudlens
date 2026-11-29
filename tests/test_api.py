@@ -45,3 +45,16 @@ def test_alerts_and_feedback_flow(client):
 def test_validation_rejects_bad_input(client):
     assert client.post("/score", json={**FRAUD, "type": "BOGUS"}).status_code == 422
     assert client.post("/score", json={**FRAUD, "amount": -5}).status_code == 422
+
+
+def test_dashboard_support_endpoints(client):
+    cfg = client.get("/config").json()
+    assert 0 < cfg["threshold"] < 1 and cfg["llm"]["status"] in ("unavailable", "not_loaded", "loading", "ready", "error")
+    a = client.post("/score", json={**FRAUD, "use_llm": True}).json()  # LLM not loaded -> template, never an error
+    assert a["rationale_source"] in ("template", "template_fallback") and a["transaction"]["type"] == "TRANSFER"
+    assert all("value" in d for d in a["drivers"])
+    got = client.get(f"/alerts/{a['alert_id']}").json()
+    assert got["alert_id"] == a["alert_id"] and got["history"] == []
+    assert client.get("/alerts/nope").status_code == 404
+    s = client.get("/stats").json()
+    assert s["scored"] >= 1 and s["flagged"] >= 1

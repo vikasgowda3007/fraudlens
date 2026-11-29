@@ -1,20 +1,415 @@
-<!doctype html><html><head><meta charset="utf-8"><title>FraudLens analyst console</title>
-<style>body{font:14px system-ui;margin:2rem;max-width:960px}table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}.high{color:#b00020;font-weight:600}
-button{margin-right:4px}textarea,input{font:inherit}</style></head><body>
-<h1>FraudLens analyst console</h1>
-<p>Human-in-the-loop triage. The model flags and explains; analysts decide. No autonomous blocking.</p>
-<details><summary>Score a demo transaction</summary>
-<textarea id="tx" rows="9" cols="70">{"step":3,"type":"TRANSFER","amount":250000,"nameOrig":"C100000001","oldbalanceOrg":250000,"newbalanceOrig":0,"nameDest":"C200000002","oldbalanceDest":0,"newbalanceDest":0,"message":"URGENT verify your password and OTP at http://x.example.com"}</textarea><br>
-<button onclick="send()">Score</button></details>
-<h2>Flagged alerts</h2><table id="t"><thead><tr><th>Account</th><th>Risk</th><th>Rationale</th><th>Phishing ctx</th><th>Feedback</th></tr></thead><tbody></tbody></table>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FraudLens analyst console</title>
+<style>
+:root{
+  --bg:#f4f6f9; --panel:#ffffff; --panel-2:#f8fafc; --ink:#0f172a; --muted:#5b6578; --line:#e3e8ef;
+  --brand:#0f766e; --brand-ink:#ffffff; --brand-soft:#e6f4f2;
+  --high:#c2410c; --high-bg:#fff1e8; --med:#b45309; --med-bg:#fef6e4; --low:#15803d; --low-bg:#e9f7ee;
+  --raise:#dc4a26; --lower:#2f855a; --xgb:#0f766e; --iso:#94a3b8;
+  --shadow:0 1px 2px rgba(15,23,42,.06),0 4px 16px rgba(15,23,42,.06); --r:14px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0b1220; --panel:#111a2b; --panel-2:#0e1626; --ink:#e7ecf3; --muted:#9aa6b8; --line:#22304a;
+  --brand:#2dd4bf; --brand-ink:#062420; --brand-soft:#0f2c2a;
+  --high:#fb923c; --high-bg:#3a1d0c; --med:#fbbf24; --med-bg:#33260a; --low:#4ade80; --low-bg:#0d2a19;
+  --raise:#f87171; --lower:#4ade80; --xgb:#2dd4bf; --iso:#64748b; --shadow:none;}}
+:root[data-theme="dark"]{
+  --bg:#0b1220; --panel:#111a2b; --panel-2:#0e1626; --ink:#e7ecf3; --muted:#9aa6b8; --line:#22304a;
+  --brand:#2dd4bf; --brand-ink:#062420; --brand-soft:#0f2c2a;
+  --high:#fb923c; --high-bg:#3a1d0c; --med:#fbbf24; --med-bg:#33260a; --low:#4ade80; --low-bg:#0d2a19;
+  --raise:#f87171; --lower:#4ade80; --xgb:#2dd4bf; --iso:#64748b; --shadow:none;}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:1360px;margin:0 auto;padding:20px 24px 48px}
+header.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.logo{width:42px;height:42px;border-radius:12px;background:var(--brand);color:var(--brand-ink);display:grid;place-items:center;font-weight:800;letter-spacing:-.5px;font-size:17px}
+.title h1{font-size:21px;margin:0;letter-spacing:-.2px}
+.title p{margin:0;color:var(--muted);font-size:13px}
+.chips{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--iso)}
+.dot.ok{background:#22c55e}.dot.warn{background:#f59e0b;animation:pulse 1s infinite}.dot.bad{background:#ef4444}
+@keyframes pulse{50%{opacity:.35}}
+.iconbtn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 10px;cursor:pointer;font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow)}
+.kpi .n{font-size:26px;font-weight:700;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.kpi .l{color:var(--muted);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
+.kpi{border-top:3px solid var(--line)}.kpi.k-flag{border-top-color:var(--high)}.kpi.k-await{border-top-color:var(--med)}.kpi.k-fraud{border-top-color:var(--raise)}.kpi.k-fp{border-top-color:var(--low)}.kpi.k-all{border-top-color:var(--brand)}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:18px;align-items:start}
+.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.card>.hd{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.card>.hd h2{font-size:15.5px;margin:0}
+.card>.hd .sub{color:var(--muted);font-size:12.5px;margin-left:auto}
+.card>.bd{padding:16px 18px}
+.step{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--brand-soft);color:var(--brand);font-size:12px;font-weight:700}
+.label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 8px;font-weight:600}
+.scen{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
+.scen button{text-align:left;border:1px solid var(--line);background:var(--panel-2);border-radius:12px;padding:10px 12px;cursor:pointer;transition:.15s}
+.scen button:hover{border-color:var(--brand)}
+.scen button.on{border-color:var(--brand);background:var(--brand-soft)}
+.scen b{display:block;font-size:13.5px}.scen span{font-size:12px;color:var(--muted)}
+.form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px}
+.f{display:flex;flex-direction:column;gap:4px}.f.full{grid-column:1/-1}
+.f label{font-size:12.5px;color:var(--muted)}
+.f input,.f select,.f textarea{width:100%;border:1px solid var(--line);background:var(--panel-2);border-radius:10px;padding:8px 10px;outline:none;min-width:0}
+.f input:focus,.f select:focus,.f textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.f input[readonly]{opacity:.75}
+.f textarea{resize:vertical;min-height:62px}
+.hint{font-size:11.5px;color:var(--muted)}
+fieldset{border:1px dashed var(--line);border-radius:12px;padding:10px 12px 12px;margin:0;grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
+legend{font-size:12px;color:var(--muted);padding:0 6px;font-weight:600}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch input{display:none}
+.track{width:38px;height:22px;border-radius:999px;background:var(--line);position:relative;transition:.15s;flex:none}
+.track:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.switch input:checked+.track{background:var(--brand)}
+.switch input:checked+.track:after{left:19px}
+.btn{border:0;border-radius:11px;padding:10px 16px;font-weight:600;cursor:pointer;transition:.15s}
+.btn.primary{background:var(--brand);color:var(--brand-ink)}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.ghost{background:transparent;border:1px solid var(--line)}
+.btn:disabled{opacity:.55;cursor:progress}
+.actions{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.kbd{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.empty{padding:56px 24px;text-align:center;color:var(--muted)}
+.empty .big{font-size:40px;margin-bottom:6px}
+.verdict{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.gauge{width:210px;flex:none}
+.gauge text{font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-weight:700;font-size:13px;letter-spacing:.02em}
+.b-high{background:var(--high-bg);color:var(--high)}.b-medium{background:var(--med-bg);color:var(--med)}.b-low{background:var(--low-bg);color:var(--low)}
+.b-flag{background:var(--high);color:#fff}.b-clear{background:var(--low-bg);color:var(--low)}
+.facts{display:flex;flex-direction:column;gap:8px;min-width:240px;flex:1}
+.facts .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.muted{color:var(--muted)}.small{font-size:12.5px}
+.section{margin-top:18px}
+.stack{margin-top:22px;position:relative;height:30px;border-radius:9px;background:var(--panel-2);border:1px solid var(--line);overflow:visible}
+.stack .seg{position:absolute;top:0;bottom:0}
+.stack .s1{background:var(--xgb);border-radius:8px 0 0 8px}.stack .s2{background:var(--iso)}
+.stack .thr{position:absolute;top:-6px;bottom:-6px;width:0;border-left:2px dashed var(--ink)}
+.stack .thr span{position:absolute;top:-20px;left:-30px;width:60px;text-align:center;font-size:11px;color:var(--ink);font-weight:600}
+.legend{display:flex;gap:16px;margin-top:8px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.drivers{display:grid;grid-template-columns:minmax(150px,1.1fr) 2fr 56px;gap:8px 12px;align-items:center}
+.drivers .nm{font-size:13.5px}.drivers .nm small{display:block;color:var(--muted);font-size:11.5px}
+.bar{position:relative;height:16px}
+.bar .axis{position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px solid var(--line)}
+.bar .fill{position:absolute;top:0;bottom:0;border-radius:4px}
+.drivers .v{font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums}
+.rationale{background:var(--panel-2);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:10px;padding:12px 14px;font-size:14.5px}
+.src{font-size:11.5px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--brand-soft);color:var(--brand)}
+.src.warn{background:var(--med-bg);color:var(--med)}
+.callouts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.callout{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;background:var(--panel-2)}
+.callout b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:2px}
+.callout.alert{border-color:var(--high);background:var(--high-bg)}
+.vbtns{display:flex;gap:8px;flex-wrap:wrap}
+.vb{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:8px 12px;cursor:pointer;font-weight:600;font-size:13.5px}
+.vb:hover{border-color:var(--ink)}
+.vb.fraud{color:var(--high)}.vb.fp{color:var(--low)}.vb.rev{color:var(--med)}
+.vb.cur{outline:2px solid currentColor}
+.timeline{list-style:none;margin:10px 0 0;padding:0;border-left:2px solid var(--line)}
+.timeline li{position:relative;padding:2px 0 8px 14px;font-size:13px}
+.timeline li:before{content:"";position:absolute;left:-6px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--brand)}
+.queue{margin-top:18px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:var(--panel-2);border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer}
+.tab.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:left;font-weight:600;padding:10px 14px;border-bottom:1px solid var(--line)}
+td{padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:middle}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--panel-2)}
+tbody tr.sel{background:var(--brand-soft)}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:var(--shadow);opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1;transform:none}
+.spinner{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;display:inline-block;vertical-align:-3px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.foot{margin-top:18px;color:var(--muted);font-size:12px;text-align:center}
+@media (max-width:1040px){.grid{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:620px){.wrap{padding:14px 16px 40px}.verdict{flex-direction:column;align-items:flex-start;gap:8px}.facts{min-width:0}.gauge{width:180px}.drivers{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 48px}.card>.hd{flex-wrap:wrap}.card>.hd .sub{margin-left:0;width:100%}.kpis{grid-template-columns:repeat(2,1fr)}.scen{grid-template-columns:1fr}
+  .form,fieldset,.callouts{grid-template-columns:1fr}.chips{margin-left:0}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="logo">FL</div>
+    <div class="title"><h1>FraudLens analyst console</h1>
+      <p>Explainable fraud triage. The model flags and explains. You decide. Nothing is blocked automatically.</p></div>
+    <div class="chips">
+      <span class="chip" title="Which detector is being served"><span class="dot ok"></span>Model <b id="cModel">…</b></span>
+      <span class="chip" title="Alert threshold: best F1 on the validation window">Threshold <b id="cThr">…</b></span>
+      <span class="chip" id="cLlmChip" title="Local language model for rationales"><span class="dot" id="cLlmDot"></span>LLM <b id="cLlm">…</b></span>
+      <button class="iconbtn" id="theme" title="Toggle light/dark">◐ Theme</button>
+    </div>
+  </header>
+
+  <section class="kpis" aria-label="Summary">
+    <div class="kpi k-all"><div class="n" id="kScored">0</div><div class="l">Transactions scored</div></div>
+    <div class="kpi k-flag"><div class="n" id="kFlagged">0</div><div class="l">Flagged alerts</div></div>
+    <div class="kpi k-await"><div class="n" id="kAwait">0</div><div class="l">Awaiting review</div></div>
+    <div class="kpi k-fraud"><div class="n" id="kFraud">0</div><div class="l">Confirmed fraud</div></div>
+    <div class="kpi k-fp"><div class="n" id="kFp">0</div><div class="l">False positives</div></div>
+  </section>
+
+  <div class="grid">
+    <!-- ============ LEFT: score a transaction ============ -->
+    <section class="card" aria-labelledby="h-score">
+      <div class="hd"><span class="step">1</span><h2 id="h-score">Score a transaction</h2><span class="sub">PaySim schema</span></div>
+      <div class="bd">
+        <p class="label">Quick scenarios</p>
+        <div class="scen" id="scen">
+          <button data-s="A"><b>A · Account takeover</b><span>Full-balance transfer, 3 a.m., phishing SMS</span></button>
+          <button data-s="B"><b>B · Everyday payment</b><span>Small merchant purchase, afternoon</span></button>
+          <button data-s="C"><b>C · Legit cash-out</b><span>Customer withdraws whole balance, daytime</span></button>
+        </div>
+        <form class="form" id="txForm" autocomplete="off">
+          <div class="f"><label for="type">Transaction type</label>
+            <select id="type"><option>TRANSFER</option><option>CASH_OUT</option><option>PAYMENT</option><option>CASH_IN</option><option>DEBIT</option></select></div>
+          <div class="f"><label for="amount">Amount</label><input id="amount" type="number" min="0" step="0.01" required></div>
+          <div class="f"><label for="hour">Time of day</label><select id="hour"></select></div>
+          <div class="f"><label class="switch" style="margin-top:22px"><input type="checkbox" id="auto" checked><span class="track"></span><span class="small">Auto-fill balances after</span></label></div>
+          <fieldset><legend>Origin account (sender)</legend>
+            <div class="f"><label for="nameOrig">Account ID</label><input id="nameOrig" required></div>
+            <div class="f"><label for="oldbalanceOrg">Balance before</label><input id="oldbalanceOrg" type="number" min="0" step="0.01" required></div>
+            <div class="f"><label for="newbalanceOrig">Balance after</label><input id="newbalanceOrig" type="number" min="0" step="0.01" required></div>
+          </fieldset>
+          <fieldset><legend>Destination account (receiver)</legend>
+            <div class="f"><label for="nameDest">Account ID</label><input id="nameDest" required placeholder="M… = merchant" title="IDs starting with M are merchants"></div>
+            <div class="f"><label for="oldbalanceDest">Balance before</label><input id="oldbalanceDest" type="number" min="0" step="0.01" required></div>
+            <div class="f"><label for="newbalanceDest">Balance after</label><input id="newbalanceDest" type="number" min="0" step="0.01" required></div>
+          </fieldset>
+          <div class="f full"><label for="message">Message the customer received <span class="hint">(optional · checked by the phishing classifier, never sent to the LLM)</span></label>
+            <textarea id="message" maxlength="2000" placeholder="e.g. URGENT: your account is locked, verify your password at …"></textarea></div>
+        </form>
+        <div class="actions">
+          <label class="switch" title="Narrate with the local Qwen2.5 model; falls back to the template if the guard rejects it">
+            <input type="checkbox" id="useLlm"><span class="track"></span>
+            <span class="small"><b>Explain with local LLM</b> <span class="muted" id="llmNote">(template by default)</span></span></label>
+          <button class="btn ghost" id="loadLlm" type="button" hidden>Load Qwen model</button>
+        </div>
+        <div class="actions">
+          <button class="btn primary" id="scoreBtn" type="button">Score transaction</button>
+          <button class="btn ghost" id="resetBtn" type="button">Clear</button>
+          <span class="kbd hide-sm">Ctrl / ⌘ + Enter</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ RIGHT: result ============ -->
+    <section class="card" aria-labelledby="h-res" aria-live="polite">
+      <div class="hd"><span class="step">2</span><h2 id="h-res">Risk assessment &amp; explanation</h2><span class="sub" id="resMeta"></span></div>
+      <div class="bd" id="result">
+        <div class="empty"><div class="big">🔎</div><b>No transaction selected</b><br>Pick a quick scenario and press <b>Score</b>, or open an alert from the queue below.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ QUEUE ============ -->
+  <section class="card queue" aria-labelledby="h-q">
+    <div class="hd"><span class="step">3</span><h2 id="h-q">Alert queue</h2>
+      <div class="tabs" id="tabs" style="margin-left:12px">
+        <button class="tab on" data-f="all">All</button><button class="tab" data-f="flagged">Flagged</button>
+        <button class="tab" data-f="await">Awaiting review</button><button class="tab" data-f="done">Reviewed</button></div>
+      <span class="sub">Click a row to open it</span></div>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>Time</th><th>Account (pseudonym)</th><th>Transaction</th><th>Risk</th><th class="hide-sm">Phishing</th><th>Status</th></tr></thead>
+      <tbody id="qBody"><tr><td colspan="6" class="muted" style="text-align:center;padding:28px">No transactions scored yet.</td></tr></tbody>
+    </table></div>
+  </section>
+  <p class="foot">FraudLens · CSE 543 Group 6 · Synthetic PaySim-schema data · Account IDs are replaced by keyed pseudonyms before storage · Every verdict is kept in an append-only audit log.</p>
+</div>
+<div class="toast" id="toast"></div>
+
 <script>
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function load(){const r=await (await fetch('/alerts')).json();
- document.querySelector('#t tbody').innerHTML=r.map(a=>`<tr><td>${esc(a.account_pseudonym)}</td>
- <td class="${esc(a.risk_band)}">${esc(a.risk_band)} (${esc(a.risk_score)})</td><td>${esc(a.rationale)}<br><small>XGBoost-component drivers: ${esc(a.drivers.map(d=>d.feature).join(', '))} · score = ${esc(a.score_components?a.score_components.xgboost_weighted:'')} (0.8×XGBoost) + ${esc(a.score_components?a.score_components.anomaly_weighted:'')} (0.2×anomaly) · ${esc(a.rationale_source)}</small></td>
- <td>${a.phishing_context?'yes':'-'}</td><td>${a.feedback?`<b>${esc(a.feedback)}</b><br><small>revise:</small><br>`:''}${['confirmed_fraud','false_positive','needs_review'].filter(v=>v!==a.feedback).map(v=>`<button onclick="fb('${esc(a.alert_id)}','${v}')">${v}</button>`).join('')}</td></tr>`).join('')}
-async function send(){await fetch('/score',{method:'POST',headers:{'content-type':'application/json'},body:document.getElementById('tx').value});load()}
-async function fb(id,v){await fetch('/feedback',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({alert_id:id,verdict:v})});load()}
-load();
-</script></body></html>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LABEL={amount:'Amount',log_amount:'Amount (log)',hour_of_day:'Hour of day',is_night:'Night-time',
+ oldbalanceOrg:'Sender balance before',newbalanceOrig:'Sender balance after',oldbalanceDest:'Receiver balance before',
+ newbalanceDest:'Receiver balance after',orig_balance_error:'Sender balance mismatch',dest_balance_error:'Receiver balance mismatch',
+ orig_drained:'Sender account emptied',amount_to_balance:'Amount vs. balance',dest_is_merchant:'Receiver is merchant',
+ dest_was_empty:'Receiver was empty',type_TRANSFER:'Type: transfer',type_CASH_OUT:'Type: cash-out',type_PAYMENT:'Type: payment',
+ type_CASH_IN:'Type: cash-in',type_DEBIT:'Type: debit'};
+const VERDICT={confirmed_fraud:['Confirmed fraud','fraud','b-high'],false_positive:['False positive','fp','b-low'],needs_review:['Needs review','rev','b-medium']};
+const SCEN={
+ A:{type:'TRANSFER',amount:181000,hour:3,nameOrig:'C123456789',oldbalanceOrg:181000,newbalanceOrig:0,nameDest:'C987654321',oldbalanceDest:0,newbalanceDest:0,
+    message:'URGENT: your account is locked. Verify your password and OTP at http://secure-bank.example.com'},
+ B:{type:'PAYMENT',amount:80,hour:14,nameOrig:'C111111111',oldbalanceOrg:5000,newbalanceOrig:4920,nameDest:'M222222222',oldbalanceDest:0,newbalanceDest:0,message:''},
+ C:{type:'CASH_OUT',amount:2400,hour:13,nameOrig:'C333333333',oldbalanceOrg:2400,newbalanceOrig:0,nameDest:'C444444444',oldbalanceDest:15000,newbalanceDest:17400,message:''}};
+let CFG=null, current=null, filter='all', alerts=[];
+const lastPayload={};  // exact inputs per alert (this session) so drivers can show raw values
+
+/* ---------- utilities ---------- */
+const fmtMoney=v=>Number(v).toLocaleString(undefined,{maximumFractionDigits:2});
+const FLAGS=new Set(['is_night','orig_drained','dest_is_merchant','dest_was_empty','type_TRANSFER','type_CASH_OUT','type_PAYMENT','type_CASH_IN','type_DEBIT']);
+function fmtVal(f,v){if(v===undefined||v===null)return null;if(FLAGS.has(f))return v?'yes':'no';if(f==='hour_of_day')return `${String(v).padStart(2,'0')}:00`;if(f==='amount_to_balance')return v.toFixed(2)+'×';if(f==='log_amount')return v.toFixed(2);return fmtMoney(v)}
+const fmtTime=ts=>new Date(ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const hourLabel=h=>`${String(h).padStart(2,'0')}:00${h>=22||h<=5?' 🌙':''}`;
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
+async function api(path,opt){const r=await fetch(path,opt);if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.detail?(typeof j.detail==='string'?j.detail:j.detail.map(d=>`${d.loc.slice(-1)}: ${d.msg}`).join('; ')):m}catch(e){}throw new Error(m)}return r.json()}
+const post=(p,b)=>api(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+const store={get:(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+
+/* ---------- theme ---------- */
+(function(){const q=new URLSearchParams(location.search).get('theme');if(q==='dark'||q==='light')store.set('fl-theme',q);const t=store.get('fl-theme','');if(t)document.documentElement.dataset.theme=t;
+ $('#theme').onclick=()=>{const dark=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
+  const n=dark?'light':'dark';document.documentElement.dataset.theme=n;store.set('fl-theme',n)}})();
+
+/* ---------- form ---------- */
+for(let h=0;h<24;h++)$('#hour').insertAdjacentHTML('beforeend',`<option value="${h}">${hourLabel(h)}</option>`);
+const F=['type','amount','hour','nameOrig','oldbalanceOrg','newbalanceOrig','nameDest','oldbalanceDest','newbalanceDest','message'];
+function fill(s){F.forEach(k=>$('#'+k).value=s[k]??'');$('#auto').checked=false;syncAuto()}
+function autoBalances(){if(!$('#auto').checked)return;const a=+$('#amount').value||0,t=$('#type').value,ob=+$('#oldbalanceOrg').value||0,db=+$('#oldbalanceDest').value||0;
+ const dIn=t==='CASH_IN'?-1:1, oIn=t==='CASH_IN'?1:-1;
+ $('#newbalanceOrig').value=Math.max(ob+oIn*a,0).toFixed(2);
+ $('#newbalanceDest').value=$('#nameDest').value.startsWith('M')?0:Math.max(db+dIn*a,0).toFixed(2)}
+function syncAuto(){['newbalanceOrig','newbalanceDest'].forEach(k=>$('#'+k).readOnly=$('#auto').checked);autoBalances()}
+['amount','type','oldbalanceOrg','oldbalanceDest','nameDest'].forEach(k=>$('#'+k).addEventListener('input',autoBalances));
+$('#auto').onchange=syncAuto;
+$$('#scen button').forEach(b=>b.onclick=()=>{$$('#scen button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fill(SCEN[b.dataset.s]);toast(`Scenario ${b.dataset.s} loaded. Press Score.`)});
+$('#resetBtn').onclick=()=>{$('#txForm').reset();$('#message').value='';$$('#scen button').forEach(x=>x.classList.remove('on'));$('#auto').checked=true;syncAuto()};
+function payload(){const h=+$('#hour').value;return{step:h+1,type:$('#type').value,amount:+$('#amount').value,nameOrig:$('#nameOrig').value.trim(),
+ oldbalanceOrg:+$('#oldbalanceOrg').value,newbalanceOrig:+$('#newbalanceOrig').value,nameDest:$('#nameDest').value.trim(),
+ oldbalanceDest:+$('#oldbalanceDest').value,newbalanceDest:+$('#newbalanceDest').value,message:$('#message').value.trim()||null,use_llm:$('#useLlm').checked}}
+
+async function score(){const p=payload();
+ if(!p.nameOrig||!p.nameDest||!($('#amount').value)){toast('Fill in amount and both account IDs (or pick a scenario).');return}
+ const b=$('#scoreBtn');b.disabled=true;b.innerHTML=`<span class="spinner"></span> ${p.use_llm&&CFG?.llm.status==='ready'?'Scoring + LLM narration…':'Scoring…'}`;
+ try{const r=await post('/score',p);current=r.alert_id;lastPayload[r.alert_id]=p;await refresh();showAlert(await api('/alerts/'+r.alert_id),p);
+  if(matchMedia('(max-width:1040px)').matches)$('#h-res').scrollIntoView({behavior:'smooth',block:'start'});
+  toast(r.flagged?'⚠ Flagged for analyst review':'✓ Not flagged')}
+ catch(e){toast('Could not score: '+e.message)} finally{b.disabled=false;b.textContent='Score transaction'}}
+$('#scoreBtn').onclick=score;
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')score()});
+
+/* ---------- result rendering ---------- */
+function gauge(score,thr,band){const W=210,R=82,cx=105,cy=112,ang=v=>Math.PI*(1-v);
+ const pt=v=>[cx+R*Math.cos(ang(v)),cy-R*Math.sin(ang(v))];
+ const arc=(a,b,col,w=16)=>{const[x1,y1]=pt(a),[x2,y2]=pt(b);return`<path d="M${x1} ${y1} A${R} ${R} 0 ${b-a>.5?1:0} 1 ${x2} ${y2}" stroke="${col}" stroke-width="${w}" fill="none" stroke-linecap="butt"/>`};
+ const col=band==='high'?'var(--high)':band==='medium'?'var(--med)':'var(--low)';
+ const [tx,ty]=pt(thr),[tx2,ty2]=[cx+(R+14)*Math.cos(ang(thr)),cy-(R+14)*Math.sin(ang(thr))];
+ return`<svg class="gauge" viewBox="0 0 ${W} 136" role="img" aria-label="Risk score ${score}">
+  ${arc(0,1,'var(--line)')}${arc(0,Math.max(Math.min(score,1),0.002),col)}
+  <line x1="${cx+(R-12)*Math.cos(ang(thr))}" y1="${cy-(R-12)*Math.sin(ang(thr))}" x2="${tx2}" y2="${ty2}" stroke="var(--ink)" stroke-width="2.5"/>
+  <text x="${cx}" y="${cy-8}" font-size="34" font-weight="800" text-anchor="middle" fill="${col}">${score.toFixed(3)}</text>
+  <text x="${cx}" y="${cy+12}" font-size="11" text-anchor="middle" fill="var(--muted)">risk score · ▏= threshold</text>
+  <text x="${cx-R}" y="${cy+20}" font-size="10" text-anchor="middle" fill="var(--muted)">0</text><text x="${cx+R}" y="${cy+20}" font-size="10" text-anchor="middle" fill="var(--muted)">1</text></svg>`}
+
+function driverRows(drivers,values){const m=Math.max(...drivers.map(d=>Math.abs(d.shap)),1);
+ return drivers.map(d=>{const w=Math.abs(d.shap)/m*50, up=d.shap>0;
+  const raw=values&&values[d.feature]!==undefined?values[d.feature]:fmtVal(d.feature,d.value);
+  const val=raw!==undefined&&raw!==null?`<small>value: ${esc(raw)}</small>`:'';
+  return`<div class="nm">${esc(LABEL[d.feature]||d.feature)}${val}</div>
+  <div class="bar" title="${up?'raises':'lowers'} risk by ${Math.abs(d.shap).toFixed(2)} log-odds"><div class="axis"></div>
+   <div class="fill" style="${up?`left:50%;width:${w}%`:`left:${50-w}%;width:${w}%`};background:${up?'var(--raise)':'var(--lower)'}"></div></div>
+  <div class="v" style="color:${up?'var(--raise)':'var(--lower)'}">${up?'+':'−'}${Math.abs(d.shap).toFixed(2)}</div>`}).join('')}
+
+function srcBadge(a){if(a.rationale_source==='llm')return`<span class="src">Local LLM · ${esc(CFG?.llm.model?.split('/').pop()||'Qwen')}</span>`;
+ if(a.rationale_source==='template_fallback')return a.llm_requested?`<span class="src warn">LLM output rejected by guard → template</span>`:`<span class="src warn">Template (fallback)</span>`;
+ return`<span class="src">Deterministic template</span>`}
+
+function featureValues(p){if(!p)return null;const v={amount:fmtMoney(p.amount),hour_of_day:`${p.step-1}:00`,oldbalanceOrg:fmtMoney(p.oldbalanceOrg),
+ newbalanceOrig:fmtMoney(p.newbalanceOrig),oldbalanceDest:fmtMoney(p.oldbalanceDest),newbalanceDest:fmtMoney(p.newbalanceDest),
+ amount_to_balance:(p.amount/(p.oldbalanceOrg+1)).toFixed(2)+'×',orig_drained:p.newbalanceOrig==0&&p.oldbalanceOrg>0?'yes':'no',
+ is_night:[22,23,0,1,2,3,4,5].includes(p.step-1)?'yes':'no',dest_is_merchant:p.nameDest.startsWith('M')?'yes':'no',dest_was_empty:p.oldbalanceDest==0?'yes':'no'};
+ const sgn=p.type==='CASH_IN'?1:-1;v.orig_balance_error=fmtMoney(p.newbalanceOrig-(p.oldbalanceOrg+sgn*p.amount));
+ v.dest_balance_error=fmtMoney((p.oldbalanceDest-sgn*p.amount)-p.newbalanceDest);
+ ['TRANSFER','CASH_OUT','PAYMENT','CASH_IN','DEBIT'].forEach(t=>v['type_'+t]=p.type===t?'yes':'no');return v}
+
+function showAlert(a,p){current=a.alert_id;const c=a.score_components||{xgboost_weighted:a.risk_score,anomaly_weighted:0},thr=a.threshold??CFG?.threshold??.5;
+ const tx=a.transaction||{}, pct=v=>Math.min(v*100,100);
+ $('#resMeta').textContent=`Alert ${a.alert_id} · ${a.latency_ms} ms`;
+ const vb=Object.entries(VERDICT).map(([k,[l,cls]])=>`<button class="vb ${cls} ${a.feedback===k?'cur':''}" data-v="${k}">${l}</button>`).join('');
+ const hist=(a.history||[]).map(h=>`<li><b>${esc(VERDICT[h.verdict]?.[0]||h.verdict)}</b> by ${esc(h.reviewer)} <span class="muted">· ${fmtTime(h.ts)}</span></li>`).join('');
+ $('#result').innerHTML=`
+ <div class="verdict">${gauge(a.risk_score,thr,a.risk_band)}
+  <div class="facts">
+   <div class="line"><span class="badge b-${esc(a.risk_band)}">${esc(a.risk_band.toUpperCase())} RISK</span>
+     ${a.flagged?'<span class="badge b-flag">⚑ FLAGGED FOR REVIEW</span>':'<span class="badge b-clear">✓ NOT FLAGGED</span>'}</div>
+   <div class="small"><b>${esc((tx.type||'').replace('_',' ').toLowerCase())}</b> · amount ${esc(tx.amount_bucket||'')} · ${hourLabel(tx.hour_of_day??0)}
+     ${tx.origin_account_drained?' · <b>sender emptied</b>':''}${tx.destination_is_merchant?' · merchant':''}</div>
+   <div class="small muted">Score ${a.risk_score.toFixed(3)} vs threshold ${thr.toFixed(3)}. ${a.flagged?'At or above the threshold, so an analyst must review it.':'Below the threshold, so no alert is raised.'}</div>
+  </div></div>
+
+ <div class="section"><p class="label">How the score is built</p>
+  <div class="stack" title="0.8 × XGBoost probability + 0.2 × Isolation Forest anomaly score">
+   <div class="seg s1" style="left:0;width:${pct(c.xgboost_weighted)}%"></div>
+   <div class="seg s2" style="left:${pct(c.xgboost_weighted)}%;width:${pct(c.anomaly_weighted)}%"></div>
+   <div class="thr" style="left:${pct(thr)}%"><span>threshold</span></div></div>
+  <div class="legend"><span><i style="background:var(--xgb)"></i>Supervised XGBoost × 0.8 = <b>${c.xgboost_weighted.toFixed(3)}</b></span>
+   <span><i style="background:var(--iso)"></i>Isolation Forest anomaly × 0.2 = <b>${c.anomaly_weighted.toFixed(3)}</b></span></div></div>
+
+ <div class="section"><p class="label">Why: top drivers <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">(SHAP, XGBoost part, log-odds; red raises risk, green lowers it)</span></p>
+  <div class="drivers">${driverRows(a.drivers,featureValues(p))}</div></div>
+
+ <div class="section"><div class="row" style="margin-bottom:8px"><p class="label" style="margin:0">Analyst rationale</p>${srcBadge(a)}</div>
+  <div class="rationale">${esc(a.rationale)}</div>
+  ${a.rationale_source==='llm'?'<p class="small muted" style="margin:6px 0 0">⚠ Generated text. It passed the guard (identifiers, numbers, action advice, contradicted flags) but meaning is not fully verified. Check it against the drivers above.</p>':''}</div>
+
+ <div class="section callouts">
+  <div class="callout ${a.phishing_context?'alert':''}"><b>Phishing context</b>${a.phishing_score==null?'No message supplied.':
+   `Message score <b style="display:inline;color:inherit;text-transform:none;font-size:13px">${a.phishing_score.toFixed(2)}</b>${a.phishing_context?': looks like phishing.':': no phishing signal.'} Triage hint only; it never changes the decision.`}</div>
+  <div class="callout"><b>Privacy</b>Shown as <code>${esc(a.account_pseudonym)}</code>. The raw account ID is replaced before storage, and the LLM sees only a coarse, ID-free summary.</div></div>
+
+ <div class="section"><p class="label">Your decision</p>
+  <div class="row"><div class="f" style="width:170px"><input id="reviewer" placeholder="Your name" value="${esc(store.get('fl-reviewer','analyst'))}" aria-label="Reviewer name"></div>
+   <div class="vbtns" id="vbtns">${vb}</div></div>
+  ${hist?`<ul class="timeline" aria-label="Audit trail">${hist}</ul>`:'<p class="small muted" style="margin:8px 0 0">No decision recorded yet. Every decision is kept in the append-only audit log.</p>'}</div>`;
+ $$('#vbtns .vb').forEach(b=>b.onclick=()=>decide(a.alert_id,b.dataset.v));
+ $('#reviewer').onchange=e=>store.set('fl-reviewer',e.target.value.trim()||'analyst');
+ $$('#qBody tr').forEach(r=>r.classList.toggle('sel',r.dataset.id===current))}
+
+async function decide(id,v){const who=($('#reviewer')?.value||'analyst').trim()||'analyst';store.set('fl-reviewer',who);
+ try{await post('/feedback',{alert_id:id,verdict:v,reviewer:who});await refresh();showAlert(await api('/alerts/'+id),lastPayload[id]);toast(`Recorded: ${VERDICT[v][0]} by ${who}`)}
+ catch(e){toast('Could not record decision: '+e.message)}}
+
+/* ---------- queue + stats ---------- */
+function statusCell(a){if(a.feedback){const[l,,cls]=VERDICT[a.feedback];return`<span class="pill ${cls}">${l}</span>`}
+ return a.flagged?'<span class="pill b-flag">Awaiting review</span>':'<span class="muted small">Not flagged</span>'}
+function renderQueue(){const rows=alerts.filter(a=>filter==='all'||(filter==='flagged'&&a.flagged)||(filter==='await'&&a.flagged&&(!a.feedback||a.feedback==='needs_review'))||(filter==='done'&&a.feedback));
+ $('#qBody').innerHTML=rows.length?rows.map(a=>{const t=a.transaction||{};return`<tr data-id="${esc(a.alert_id)}" class="${a.alert_id===current?'sel':''}">
+  <td class="small">${a.created_ts?fmtTime(a.created_ts):'—'}</td><td><code>${esc(a.account_pseudonym)}</code></td>
+  <td class="small">${esc((t.type||'').replace('_',' '))} · ${esc(t.amount_bucket||'')}</td>
+  <td><span class="pill b-${esc(a.risk_band)}">${a.risk_score.toFixed(3)} · ${esc(a.risk_band)}</span></td>
+  <td class="hide-sm">${a.phishing_context?'<span class="pill b-high">phishing</span>':a.phishing_score!=null?'<span class="muted small">clean</span>':'<span class="muted small">—</span>'}</td>
+  <td>${statusCell(a)}</td></tr>`}).join(''):`<tr><td colspan="6" class="muted" style="text-align:center;padding:28px">Nothing here yet.</td></tr>`;
+ $$('#qBody tr[data-id]').forEach(r=>r.onclick=async()=>{showAlert(await api('/alerts/'+r.dataset.id),lastPayload[r.dataset.id]);
+  $('#result').scrollIntoView({behavior:'smooth',block:'nearest'})})}
+$$('#tabs .tab').forEach(t=>t.onclick=()=>{$$('#tabs .tab').forEach(x=>x.classList.remove('on'));t.classList.add('on');filter=t.dataset.f;renderQueue()});
+
+async function refresh(){const[s,al]=await Promise.all([api('/stats'),api('/alerts?flagged_only=false&limit=200')]);alerts=al;
+ $('#kScored').textContent=s.scored;$('#kFlagged').textContent=s.flagged;$('#kAwait').textContent=s.awaiting_review;
+ $('#kFraud').textContent=s.confirmed_fraud;$('#kFp').textContent=s.false_positive;renderQueue()}
+
+/* ---------- config + LLM ---------- */
+async function loadConfig(){CFG=await api('/config');
+ $('#cModel').textContent=CFG.model_source.startsWith('artifact')?'evaluated artifact':'trained at startup';
+ $('#cModel').parentElement.title=CFG.model_source;$('#cThr').textContent=CFG.threshold.toFixed(3);
+ const st=CFG.llm.status, map={ready:['ready','ok'],loading:['loading…','warn'],not_loaded:['not loaded',''],unavailable:['not installed','bad'],error:['error','bad']};
+ const [txt,cls]=map[st]||[st,''];$('#cLlm').textContent=txt;$('#cLlmDot').className='dot '+cls;$('#cLlmChip').title=CFG.llm.error||CFG.llm.model;
+ $('#loadLlm').hidden=!(st==='not_loaded'||st==='error');$('#useLlm').disabled=st==='unavailable';
+ $('#llmNote').textContent=st==='ready'?`(${CFG.llm.model.split('/').pop()} ready; guard + template fallback)`:st==='loading'?'(loading model, first time can take a minute…)':
+  st==='unavailable'?'(transformers not installed)':st==='error'?'(load failed, hover the LLM chip)':'(load the model first; template by default)';
+ if(st==='loading')setTimeout(loadConfig,2000)}
+$('#loadLlm').onclick=async()=>{await post('/llm/load',{});toast('Loading local model…');loadConfig()};
+$('#useLlm').onchange=async e=>{if(e.target.checked&&CFG?.llm.status==='not_loaded'){await post('/llm/load',{});toast('Loading local model; the template is used until it is ready');loadConfig()}};
+
+(async()=>{fill(SCEN.A);$$('#scen button')[0].classList.add('on');
+ try{await loadConfig();await refresh();
+  const want=(location.hash.match(/alert=([\w-]+)/)||[])[1]||alerts[0]?.alert_id;  // deep link, else newest alert
+  if(want)showAlert(await api('/alerts/'+want),lastPayload[want])}
+ catch(e){toast('API not reachable: '+e.message)}})();
+setInterval(()=>refresh().catch(()=>{}),15000);
+</script>
+</body>
+</html>

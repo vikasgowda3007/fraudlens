@@ -83,3 +83,24 @@ def test_realtime_model_ignores_post_transaction_values():  # D2: served real-ti
     X = build_features(df).head(50)
     shifted = X.assign(newbalanceOrig=X.newbalanceOrig + 1e6, orig_balance_error=123.0, orig_drained=1)
     assert np.allclose(det.score(X), det.score(shifted))
+
+
+def test_guard_rejects_claims_contradicting_evidence():
+    from fraudlens.llm.rationale import EvidencePacket, guard_output
+    tx = {"type": "TRANSFER", "amount_bucket": "100k-1M", "hour_of_day": 14, "origin_account_drained": False,
+          "destination_is_merchant": False, "destination_previously_empty": True}
+    pkt = EvidencePacket(0.9, "high", tx, [{"feature": "amount_to_balance", "direction": "raises risk"}])
+    assert guard_output("Rated high risk because the amount is a large share of the balance.", pkt)
+    assert not guard_output("The merchant's account was used.", pkt)
+    assert not guard_output("It happened late at night.", pkt)
+    assert not guard_output("The origin account was drained.", pkt)
+
+
+def test_guard_rejects_wrong_risk_level_words():
+    from fraudlens.llm.rationale import EvidencePacket, guard_output
+    tx = {"type": "PAYMENT", "amount_bucket": "<1k", "hour_of_day": 14, "origin_account_drained": False,
+          "destination_is_merchant": True, "destination_previously_empty": True}
+    pkt = EvidencePacket(0.05, "low", tx, [{"feature": "dest_is_merchant", "direction": "lowers risk"}])
+    assert guard_output("This payment is low risk; the merchant destination lowers risk.", pkt)
+    assert not guard_output("This indicates a moderate level of risk.", pkt)
+    assert not guard_output("The high risk factors include the merchant.", pkt)

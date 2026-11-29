@@ -65,5 +65,5 @@ def test_guard_falls_back(env, out):
 
 
 def test_good_llm_output_accepted(env):
-    r = generate_rationale(flagged_packet(env), Bad("Flagged because the origin account was emptied late at night."))
+    r = generate_rationale(flagged_packet(env), Bad("Flagged because the amount is a large share of the account balance."))
     assert r.source == "llm"

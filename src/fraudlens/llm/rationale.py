@@ -14,9 +14,11 @@ from fraudlens.features.anonymize import contains_raw_identifier
 from fraudlens.xai.shap_explainer import Contribution
 
 SYSTEM_PROMPT = (
-    "You are a fraud-analyst assistant. Using ONLY the JSON evidence provided, write 2-3 sentences "
-    "explaining why this transaction was flagged. Do not invent facts, names, or numbers that are not "
-    "in the evidence. Do not recommend blocking the account; a human analyst decides."
+    "You are a fraud-analyst assistant. Using ONLY the JSON evidence provided, write exactly 2 short sentences. "
+    "Sentence 1: state the risk band (use the exact word given: low, medium or high) and the risk score. Sentence 2: name the top drivers in plain words and "
+    "whether each raises or lowers risk. Do not speculate, do not invent facts, names, people or numbers, and do "
+    "not mention merchants, night-time or emptied accounts unless the evidence says so. Do not recommend any "
+    "action on the account; a human analyst decides."
 )
 
 FEATURE_PHRASES = {
@@ -24,15 +26,45 @@ FEATURE_PHRASES = {
     "amount_to_balance": "the amount is a large share of the account balance",
     "orig_balance_error": "the origin balance does not reconcile with the amount",
     "dest_balance_error": "the destination balance does not reconcile with the amount",
-    "is_night": "it occurred at night",
-    "hour_of_day": "of the time of day",
+    "is_night": "the transaction happened at night",
+    "hour_of_day": "the time of day",
     "dest_was_empty": "the destination account was previously empty",
     "dest_is_merchant": "the destination is a merchant",
-    "log_amount": "of the transaction amount", "amount": "of the transaction amount",
-    "newbalanceDest": "of the destination's resulting balance", "oldbalanceDest": "of the destination's prior balance",
-    "newbalanceOrig": "of the origin's resulting balance", "oldbalanceOrg": "of the origin's prior balance",
-    "type_TRANSFER": "it is a transfer", "type_CASH_OUT": "it is a cash-out",
+    "log_amount": "the transaction amount", "amount": "the transaction amount",
+    "newbalanceDest": "the destination's balance after the transaction",
+    "oldbalanceDest": "the destination's balance before the transaction",
+    "newbalanceOrig": "the origin's balance after the transaction",
+    "oldbalanceOrg": "the origin's balance before the transaction",
+    "type_TRANSFER": "it is a transfer", "type_CASH_OUT": "it is a cash-out", "type_PAYMENT": "it is a payment",
+    "type_CASH_IN": "it is a cash-in", "type_DEBIT": "it is a debit",
 }
+# Neutral names for drivers that LOWER risk (the phrases above describe the risky state).
+FEATURE_NEUTRAL = {
+    "orig_drained": "the origin balance left after the transaction",
+    "amount_to_balance": "the amount relative to the account balance",
+    "orig_balance_error": "the origin balance reconciliation",
+    "dest_balance_error": "the destination balance reconciliation",
+    "is_night": "the time of day", "hour_of_day": "the time of day",
+    "dest_was_empty": "the destination's prior balance", "dest_is_merchant": "the merchant destination",
+    "log_amount": "the transaction amount", "amount": "the transaction amount",
+    "newbalanceDest": "the destination's balance after the transaction",
+    "oldbalanceDest": "the destination's balance before the transaction",
+    "newbalanceOrig": "the origin's balance after the transaction",
+    "oldbalanceOrg": "the origin's balance before the transaction",
+    "type_TRANSFER": "the transaction type", "type_CASH_OUT": "the transaction type", "type_PAYMENT": "the transaction type",
+    "type_CASH_IN": "the transaction type", "type_DEBIT": "the transaction type",
+}
+
+
+def driver_phrase(d: dict) -> str:
+    table = FEATURE_PHRASES if d["direction"] == "raises risk" else FEATURE_NEUTRAL
+    return table.get(d["feature"], d["feature"].replace("_", " "))
+
+
+def _dedupe(xs: list[str]) -> list[str]:
+    return list(dict.fromkeys(xs))
+
+
 ALLOWED_KEYS = {"risk_score", "risk_band", "transaction", "top_drivers"}
 
 
@@ -76,12 +108,18 @@ class TemplateClient:
 
     def generate(self, system: str, user: str) -> str:
         ev = json.loads(user)
-        tx, up = ev["transaction"], [d for d in ev["top_drivers"] if d["direction"] == "raises risk"]
-        reasons = [FEATURE_PHRASES.get(d["feature"], d["feature"].replace("_", " ")) for d in up[:3]]
-        why = "; ".join(reasons) if reasons else "the model's combined signals"
-        return (f"This {tx['type'].replace('_', ' ').lower()} (amount {tx['amount_bucket']}) was rated "
-                f"{ev['risk_band']} risk ({ev['risk_score']}). Main factors: {why}. "
-                f"Analyst review is required before any action.")
+        tx = ev["transaction"]
+        up = _dedupe([driver_phrase(d) for d in ev["top_drivers"] if d["direction"] == "raises risk"])[:3]
+        down = _dedupe([driver_phrase(d) for d in ev["top_drivers"] if d["direction"] == "lowers risk"])[:2]
+        head = (f"This {tx['type'].replace('_', ' ').lower()} (amount {tx['amount_bucket']}) was rated "
+                f"{ev['risk_band']} risk ({ev['risk_score']}).")
+        if ev["risk_band"] == "low":  # lead with what kept the score low (report case C)
+            body = (f" Signals that kept it low: {'; '.join(down)}." if down else "") + \
+                   (f" Weaker signals that raised it: {'; '.join(up)}." if up else "")
+        else:
+            body = f" Main factors: {'; '.join(up) if up else 'the model' + chr(39) + 's combined signals'}." + \
+                   (f" Offsetting: {'; '.join(down)}." if down else "")
+        return head + body + " Analyst review is required before any action."
 
 
 class HFLocalClient:
@@ -104,9 +142,27 @@ _ACTION = (r"(block(s|ed|ing)?|freez(e|es|ing)|froze(n)?|clos(e|es|ed|ing)|suspe
 BANNED = re.compile(rf"\b{_ACTION}\b.*\baccounts?\b|\baccounts?\b.*\b{_ACTION}\b", re.I)
 
 
+def contradicts_evidence(text: str, packet: EvidencePacket) -> bool:
+    """Cheap meaning check: reject claims about flags that the evidence packet marks false."""
+    tx, t = packet.transaction, text.lower()
+    night = tx.get("hour_of_day") in (22, 23, 0, 1, 2, 3, 4, 5)
+    checks = [
+        (r"\bmerchant", tx.get("destination_is_merchant")),
+        (r"\b(night|overnight|late hours?|after hours)\b", night),
+        (r"\b(drain(ed|s|ing)?|emptied|empties|wiped)\b", tx.get("origin_account_drained")),
+    ]
+    if any(re.search(pat, t) and not ok for pat, ok in checks):
+        return True
+    # risk level words must agree with the packet's band ("moderate" counts as medium)
+    said = {{"moderate": "medium"}.get(w, w) for w in re.findall(r"\b(low|moderate|medium|high)\b(?=[\w\s-]{0,25}\brisk)", t)}
+    return bool(said - {packet.risk_band})
+
+
 def guard_output(text: str, packet: EvidencePacket) -> bool:
-    """Reject empty/overlong text, identifiers, autonomous-action advice, or numbers absent from evidence."""
+    """Reject empty/overlong text, identifiers, action advice, contradicted flags, or numbers absent from evidence."""
     if not text.strip() or len(text) > 800 or BANNED.search(text) or contains_raw_identifier(text):
+        return False
+    if contradicts_evidence(text, packet):
         return False
     allowed = packet.to_json() + " 2 3"
     return all(n in allowed for n in re.findall(r"\d+(?:\.\d+)?", text))
@@ -118,12 +174,22 @@ class Rationale:
     source: str  # "llm" or "template_fallback"
 
 
+def evidence_digest(packet: EvidencePacket) -> str:
+    """Plain-language restatement of the packet (no new data) so small models keep directions straight."""
+    up = _dedupe([driver_phrase(d) for d in packet.top_drivers if d["direction"] == "raises risk"])
+    down = _dedupe([driver_phrase(d) for d in packet.top_drivers if d["direction"] == "lowers risk"])
+    return (f"Risk band: {packet.risk_band}. Risk score: {packet.risk_score}. "
+            f"Raises risk: {'; '.join(up) or 'none'}. Lowers risk: {'; '.join(down) or 'none'}.")
+
+
 def generate_rationale(packet: EvidencePacket, client: LLMClient | None = None) -> Rationale:
     user = packet.to_json()
     privacy_scan(SYSTEM_PROMPT + user)
     client = client or TemplateClient()
+    prompt = user if isinstance(client, TemplateClient) else f"{user}\n\nEvidence in words: {evidence_digest(packet)}"
+    privacy_scan(prompt)
     try:
-        text = client.generate(SYSTEM_PROMPT, user).strip()
+        text = client.generate(SYSTEM_PROMPT, prompt).strip()
     except Exception:
         text = ""
     if guard_output(text, packet):
