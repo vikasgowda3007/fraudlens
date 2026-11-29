@@ -31,6 +31,7 @@ class Transaction(BaseModel):
 class Feedback(BaseModel):
     alert_id: str
     verdict: Literal["confirmed_fraud", "false_positive", "needs_review"]
+    reviewer: str = Field(default="analyst", min_length=1, max_length=64)
 
 
 def create_app(service: FraudService | None = None) -> FastAPI:
@@ -39,7 +40,7 @@ def create_app(service: FraudService | None = None) -> FastAPI:
         app.state.svc = service or FraudService(db_path=os.environ.get("FRAUDLENS_DB", ":memory:"))
         yield
 
-    app = FastAPI(title="FraudLens", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="FraudLens", version="0.2.0", lifespan=lifespan)
 
     @app.post("/score")
     def score(tx: Transaction):
@@ -53,9 +54,13 @@ def create_app(service: FraudService | None = None) -> FastAPI:
 
     @app.post("/feedback")
     def feedback(fb: Feedback):
-        if not app.state.svc.add_feedback(fb.alert_id, fb.verdict):
+        if not app.state.svc.add_feedback(fb.alert_id, fb.verdict, fb.reviewer):
             raise HTTPException(404, "unknown alert_id")
         return {"ok": True}
+
+    @app.get("/alerts/{alert_id}/history")
+    def history(alert_id: str):
+        return app.state.svc.feedback_history(alert_id)
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard():

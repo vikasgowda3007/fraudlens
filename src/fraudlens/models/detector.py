@@ -56,10 +56,15 @@ class FraudDetector:
         self._check()
         return self.clf.predict_proba(X[FEATURE_NAMES])[:, 1]
 
+    def components(self, X: pd.DataFrame) -> dict[str, np.ndarray]:
+        """Weighted parts of the blend; they sum to score(X). SHAP explains only the XGBoost part."""
+        w = self.anomaly_weight
+        return {"xgboost_weighted": (1 - w) * self.fraud_proba(X), "anomaly_weighted": w * self.anomaly_score(X)}
+
     def score(self, X: pd.DataFrame) -> np.ndarray:
         """Blended risk score in [0, 1]."""
-        w = self.anomaly_weight
-        return (1 - w) * self.fraud_proba(X) + w * self.anomaly_score(X)
+        c = self.components(X)
+        return c["xgboost_weighted"] + c["anomaly_weighted"]
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         return (self.score(X) >= self.threshold).astype(int)

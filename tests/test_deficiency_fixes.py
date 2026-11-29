@@ -1,0 +1,71 @@
+"""Regression tests for the deficiencies accepted in the Group 6 response (D2, D4, D6, D11, D12, D13)."""
+import sqlite3
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fraudlens.data.paysim import generate_synthetic
+from fraudlens.features.engineering import FEATURE_NAMES, POST_TRANSACTION, build_features
+from fraudlens.llm.rationale import BANNED
+
+
+def test_balance_residuals_zero_for_consistent_cash_in_and_debits():  # D12
+    df = generate_synthetic(5000, seed=1)
+    X = build_features(df)
+    legit_in = (df.type == "CASH_IN") & (df.isFraud == 0)
+    assert legit_in.sum() > 0
+    assert np.allclose(X.loc[legit_in, "orig_balance_error"], 0.0)
+    rows = pd.DataFrame([
+        dict(step=1, type="CASH_IN", amount=100.0, nameOrig="C1", oldbalanceOrg=1000.0, newbalanceOrig=1100.0,
+             nameDest="C2", oldbalanceDest=500.0, newbalanceDest=400.0, isFraud=0, isFlaggedFraud=0),
+        dict(step=1, type="PAYMENT", amount=100.0, nameOrig="C1", oldbalanceOrg=1000.0, newbalanceOrig=900.0,
+             nameDest="C2", oldbalanceDest=500.0, newbalanceDest=600.0, isFraud=0, isFlaggedFraud=0),
+    ])
+    f = build_features(rows)
+    assert (f.orig_balance_error == 0).all() and (f.dest_balance_error == 0).all()
+
+
+def test_post_transaction_fields_are_model_features():  # D2
+    assert set(POST_TRANSACTION) <= set(FEATURE_NAMES)
+    assert "oldbalanceOrg" not in POST_TRANSACTION and "amount" not in POST_TRANSACTION
+
+
+@pytest.mark.parametrize("text", ["The account should be closed immediately.", "The account should be frozen immediately.",
+                                  "The account must be blocked.", "Freeze the account.", "We recommend suspending the account."])
+def test_guard_blocks_action_advice_any_order(text):  # D13
+    assert BANNED.search(text)
+
+
+@pytest.mark.parametrize("text", ["Flagged because the origin account was emptied late at night.",
+                                  "The destination account was previously empty."])
+def test_guard_allows_descriptive_text(text):
+    assert not BANNED.search(text)
+
+
+def test_feedback_history_is_append_only_and_score_components_sum():  # D11, D4, D6
+    from fraudlens.api.service import FraudService
+    svc = FraudService(n_train=6000)
+    tx = {"step": 3, "type": "TRANSFER", "amount": 250000, "nameOrig": "C100000001", "oldbalanceOrg": 250000,
+          "newbalanceOrig": 0, "nameDest": "C200000002", "oldbalanceDest": 0, "newbalanceDest": 0}
+    r = svc.score_transaction(tx)
+    c = r["score_components"]
+    assert abs(c["xgboost_weighted"] + c["anomaly_weighted"] - r["risk_score"]) < 1e-3
+    assert r["drivers_explain"] == "xgboost_component_log_odds" and r["model_source"].startswith("trained_at_startup")
+    assert svc.add_feedback(r["alert_id"], "confirmed_fraud", "alice")
+    assert svc.add_feedback(r["alert_id"], "false_positive", "bob")
+    h = svc.feedback_history(r["alert_id"])
+    assert [e["verdict"] for e in h] == ["confirmed_fraud", "false_positive"] and h[0]["reviewer"] == "alice"
+    with pytest.raises(sqlite3.DatabaseError):
+        svc.db.execute("UPDATE feedback_events SET verdict='x'")
+    with pytest.raises(sqlite3.DatabaseError):
+        svc.db.execute("DELETE FROM feedback_events")
+    assert not svc.add_feedback("missing", "needs_review")
+
+
+def test_service_serves_saved_artifact(tmp_path):  # D6
+    from fraudlens.api.service import FraudService
+    from fraudlens.models.train import run
+    run(generate_synthetic(6000), out_dir=tmp_path)
+    svc = FraudService(model_path=str(tmp_path / "detector.joblib"))
+    assert svc.model_source == "artifact:detector.joblib"

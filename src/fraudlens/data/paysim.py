@@ -39,7 +39,9 @@ def generate_synthetic(n: int = 20000, fraud_rate: float = 0.01, seed: int = 42,
                        hard_frac: float = 0.3) -> pd.DataFrame:
     """Generate PaySim-schema data with injected account-takeover-style fraud.
 
-    Real PaySim fraud rate is ~0.13%; a higher default keeps small demos trainable.
+    Real PaySim1 fraud rate is ~0.13% (Kaggle dataset page); a higher default keeps small demos trainable.
+    Note: fraudulent TRANSFER destinations are not credited (the money never arrives), so the
+    destination residual is a simulator-specific label proxy -- see POST_TRANSACTION in features.
     ``hard_frac`` makes that share of fraud look benign (partial drain, daytime) and
     makes ~3% of legitimate TRANSFER/CASH_OUT drain the account, so detection is not trivial.
     """
@@ -58,7 +60,9 @@ def generate_synthetic(n: int = 20000, fraud_rate: float = 0.01, seed: int = 42,
         new_org = np.round(np.maximum(old_org + sign * amount, 0.0), 2)
         merchant = types == "PAYMENT"
         old_dst = np.where(merchant, 0.0, np.round(rng.lognormal(10, 1.5, m), 2))
-        new_dst = np.where(merchant, 0.0, np.round(old_dst + amount * (types != "CASH_IN"), 2))
+        # CASH_IN: the destination (cash-in agent) pays out; other types credit the destination.
+        dst_sign = np.where(types == "CASH_IN", -1.0, 1.0)
+        new_dst = np.where(merchant, 0.0, np.round(np.maximum(old_dst + dst_sign * amount, 0.0), 2))
         dest_prefix = np.where(merchant, "M", "C")
         return pd.DataFrame({
             "step": rng.integers(1, 744, m), "type": types, "amount": amount,

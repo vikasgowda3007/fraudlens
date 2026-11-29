@@ -98,7 +98,10 @@ class HFLocalClient:
         return out[0]["generated_text"][-1]["content"]
 
 
-BANNED = re.compile(r"\b(block|freeze|close|terminate)\b.*\baccount\b", re.I)
+_ACTION = (r"(block(s|ed|ing)?|freez(e|es|ing)|froze(n)?|clos(e|es|ed|ing)|suspend(s|ed|ing)?|"
+           r"terminat(e|es|ed|ing)|lock(s|ed|ing)?|disabl(e|es|ed|ing)|deactivat(e|es|ed|ing)|shut(s|ting)? down)")
+# Account-action advice in either word order ("close the account" / "the account should be closed").
+BANNED = re.compile(rf"\b{_ACTION}\b.*\baccounts?\b|\baccounts?\b.*\b{_ACTION}\b", re.I)
 
 
 def guard_output(text: str, packet: EvidencePacket) -> bool:

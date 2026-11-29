@@ -9,7 +9,7 @@ from sklearn.model_selection import train_test_split
 
 from fraudlens.data.paysim import generate_synthetic, load_paysim_csv
 from fraudlens.evaluation.metrics import best_f1_threshold, classification_report, measure_latency
-from fraudlens.features.engineering import build_features
+from fraudlens.features.engineering import POST_TRANSACTION, build_features
 from fraudlens.models.detector import FraudDetector
 
 
@@ -54,17 +54,21 @@ def run(df, seed: int = 42, out_dir: str | Path | None = None, temporal: bool = 
 
 
 def ablation(df, seed: int = 42) -> dict:
-    """Full features vs. without balance-delta/leak-prone features (RESEARCH.md Sec. 6)."""
-    return {"full": run(df, seed)["xgboost_only"], "no_balance_features": run(df, seed, drop_features=LEAKY)["xgboost_only"]}
+    """Full features vs. pre-transaction (real-time) features vs. no balance features at all."""
+    return {"full": run(df, seed)["xgboost_only"],
+            "realtime_pre_transaction": run(df, seed, drop_features=POST_TRANSACTION)["xgboost_only"],
+            "no_balance_features": run(df, seed, drop_features=LEAKY)["xgboost_only"]}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv"); ap.add_argument("--n", type=int, default=30000)
     ap.add_argument("--out", default="artifacts"); ap.add_argument("--ablation", action="store_true")
+    ap.add_argument("--realtime", action="store_true", help="drop post-transaction fields (pre-transaction scoring)")
     a = ap.parse_args()
     df = load_paysim_csv(a.csv) if a.csv else generate_synthetic(a.n)
-    print(json.dumps(ablation(df) if a.ablation else run(df, out_dir=a.out), indent=2))
+    drop = POST_TRANSACTION if a.realtime else None
+    print(json.dumps(ablation(df) if a.ablation else run(df, out_dir=a.out, drop_features=drop), indent=2))
 
 
 if __name__ == "__main__":

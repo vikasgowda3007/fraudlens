@@ -47,5 +47,5 @@ def test_temporal_split_orders_time():
 def test_ablation_runs_and_reports_both():
     from fraudlens.models.train import ablation
     r = ablation(generate_synthetic(6000, fraud_rate=0.03, seed=10))
-    assert set(r) == {"full", "no_balance_features"}
+    assert set(r) == {"full", "realtime_pre_transaction", "no_balance_features"}
     assert r["full"]["pr_auc"] >= r["no_balance_features"]["pr_auc"] - 0.05
