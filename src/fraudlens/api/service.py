@@ -123,7 +123,7 @@ class FraudService:
         client = self.llm
         if use_llm and self.local_llm.status == "ready":
             client = self.local_llm.client
-        rationale = generate_rationale(packet, client)
+        rationale = generate_rationale(packet, client, flagged=bool(flagged))
         result = {
             "alert_id": uuid.uuid4().hex[:12], "risk_score": round(score, 4), "flagged": bool(flagged),
             "risk_band": packet.risk_band, "phishing_score": None if phish is None else round(phish, 3),

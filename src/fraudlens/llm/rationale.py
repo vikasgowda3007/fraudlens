@@ -103,6 +103,10 @@ class LLMClient(Protocol):
     def generate(self, system: str, user: str) -> str: ...
 
 
+FLAGGED_CLOSING = " Analyst review is required before any action."
+NOT_FLAGGED_CLOSING = " No alert was raised because the score is below the review threshold; an analyst can still review it."
+
+
 class TemplateClient:
     """Deterministic offline fallback; also the default so the system works with no model."""
 
@@ -119,7 +123,7 @@ class TemplateClient:
         else:
             body = f" Main factors: {'; '.join(up) if up else 'the model' + chr(39) + 's combined signals'}." + \
                    (f" Offsetting: {'; '.join(down)}." if down else "")
-        return head + body + " Analyst review is required before any action."
+        return head + body + FLAGGED_CLOSING
 
 
 class HFLocalClient:
@@ -182,7 +186,13 @@ def evidence_digest(packet: EvidencePacket) -> str:
             f"Raises risk: {'; '.join(up) or 'none'}. Lowers risk: {'; '.join(down) or 'none'}.")
 
 
-def generate_rationale(packet: EvidencePacket, client: LLMClient | None = None) -> Rationale:
+def _template_closing(text: str, flagged: bool | None) -> str:
+    """The packet carries the band, not the threshold decision, so the caller supplies `flagged`."""
+    return text.removesuffix(FLAGGED_CLOSING) + NOT_FLAGGED_CLOSING if flagged is False else text
+
+
+def generate_rationale(packet: EvidencePacket, client: LLMClient | None = None,
+                       flagged: bool | None = None) -> Rationale:
     user = packet.to_json()
     privacy_scan(SYSTEM_PROMPT + user)
     client = client or TemplateClient()
@@ -193,5 +203,7 @@ def generate_rationale(packet: EvidencePacket, client: LLMClient | None = None) 
     except Exception:
         text = ""
     if guard_output(text, packet):
-        return Rationale(text, "llm" if not isinstance(client, TemplateClient) else "template")
-    return Rationale(TemplateClient().generate(SYSTEM_PROMPT, user), "template_fallback")
+        if isinstance(client, TemplateClient):
+            return Rationale(_template_closing(text, flagged), "template")
+        return Rationale(text, "llm")
+    return Rationale(_template_closing(TemplateClient().generate(SYSTEM_PROMPT, user), flagged), "template_fallback")

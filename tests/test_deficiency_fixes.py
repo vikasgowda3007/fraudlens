@@ -104,3 +104,30 @@ def test_guard_rejects_wrong_risk_level_words():
     assert guard_output("This payment is low risk; the merchant destination lowers risk.", pkt)
     assert not guard_output("This indicates a moderate level of risk.", pkt)
     assert not guard_output("The high risk factors include the merchant.", pkt)
+
+
+def test_template_closing_matches_flag_decision():
+    from fraudlens.llm.rationale import (FLAGGED_CLOSING, NOT_FLAGGED_CLOSING, EvidencePacket,
+                                         generate_rationale)
+    tx = {"type": "CASH_OUT", "amount_bucket": "1k-10k", "hour_of_day": 13, "origin_account_drained": True,
+          "destination_is_merchant": False, "destination_previously_empty": False}
+    pkt = EvidencePacket(0.55, "medium", tx, [{"feature": "amount_to_balance", "direction": "raises risk"}])
+    assert generate_rationale(pkt).text.endswith(FLAGGED_CLOSING)  # default unchanged for offline callers
+    assert generate_rationale(pkt, flagged=True).text.endswith(FLAGGED_CLOSING)
+    t = generate_rationale(pkt, flagged=False).text
+    assert t.endswith(NOT_FLAGGED_CLOSING) and FLAGGED_CLOSING not in t
+
+
+def test_api_rationale_closing_follows_flag():
+    from fastapi.testclient import TestClient
+    from fraudlens.api.app import create_app
+    from fraudlens.api.service import FraudService
+    from fraudlens.llm.rationale import FLAGGED_CLOSING, NOT_FLAGGED_CLOSING
+    with TestClient(create_app(FraudService(n_train=8000))) as c:
+        base = {"step": 15, "nameOrig": "C1", "nameDest": "M2", "oldbalanceDest": 0, "newbalanceDest": 0}
+        legit = c.post("/score", json={**base, "type": "PAYMENT", "amount": 40, "oldbalanceOrg": 900,
+                                       "newbalanceOrig": 860}).json()
+        fraud = c.post("/score", json={**base, "step": 3, "nameDest": "C2", "type": "TRANSFER", "amount": 250000,
+                                       "oldbalanceOrg": 250000, "newbalanceOrig": 0}).json()
+        assert not legit["flagged"] and legit["rationale"].endswith(NOT_FLAGGED_CLOSING)
+        assert fraud["flagged"] and fraud["rationale"].endswith(FLAGGED_CLOSING)
