@@ -58,3 +58,16 @@ def test_dashboard_support_endpoints(client):
     assert client.get("/alerts/nope").status_code == 404
     s = client.get("/stats").json()
     assert s["scored"] >= 1 and s["flagged"] >= 1
+
+
+def test_input_edge_cases_rejected_cleanly(client):
+    ok = {**FRAUD}
+    for bad in ({"nameOrig": "   "}, {"nameDest": ""}, {"nameOrig": "C" * 65}):
+        assert client.post("/score", json={**ok, **bad}).status_code == 422
+    for raw in ('"amount": NaN', '"amount": Infinity'):  # non-standard JSON must be a 422, never a 500
+        body = '{"step":1,"type":"TRANSFER",%s,"nameOrig":"C1","oldbalanceOrg":1,"newbalanceOrig":0,' \
+               '"nameDest":"C2","oldbalanceDest":0,"newbalanceDest":0}' % raw
+        assert client.post("/score", content=body, headers={"content-type": "application/json"}).status_code == 422
+    aid = client.post("/score", json=ok).json()["alert_id"]
+    assert client.post("/feedback", json={"alert_id": aid, "verdict": "false_positive", "reviewer": "  "}).status_code == 422
+    assert client.get("/alerts/nope/history").status_code == 404

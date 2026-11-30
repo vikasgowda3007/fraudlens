@@ -129,7 +129,7 @@ td{padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px;vertical
 tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--panel-2)}
 tbody tr.sel{background:var(--brand-soft)}
-.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;white-space:nowrap;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
 .toast{position:fixed;right:20px;bottom:20px;background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:var(--shadow);opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;z-index:9}
 .toast.show{opacity:1;transform:none}
 .spinner{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;display:inline-block;vertical-align:-3px}
@@ -137,7 +137,9 @@ tbody tr.sel{background:var(--brand-soft)}
 .foot{margin-top:18px;color:var(--muted);font-size:12px;text-align:center}
 @media (max-width:1040px){.grid{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:620px){.wrap{padding:14px 16px 40px}.verdict{flex-direction:column;align-items:flex-start;gap:8px}.facts{min-width:0}.gauge{width:180px}.drivers{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 48px}.card>.hd{flex-wrap:wrap}.card>.hd .sub{margin-left:0;width:100%}.kpis{grid-template-columns:repeat(2,1fr)}.scen{grid-template-columns:1fr}
-  .form,fieldset,.callouts{grid-template-columns:1fr}.chips{margin-left:0}.hide-sm{display:none}}
+  .form,fieldset,.callouts{grid-template-columns:1fr}.chips{margin-left:0}.hide-sm{display:none}
+  th,td{padding:8px 6px}th{letter-spacing:.02em}#qBody code{white-space:nowrap;font-size:11.5px}#qBody .pill{padding:2px 7px;font-size:11.5px}}
+@media (max-width:480px){.hide-xs{display:none}}
 </style>
 </head>
 <body>
@@ -196,7 +198,7 @@ tbody tr.sel{background:var(--brand-soft)}
           <label class="switch" title="Narrate with the local Qwen2.5 model; falls back to the template if the guard rejects it">
             <input type="checkbox" id="useLlm"><span class="track"></span>
             <span class="small"><b>Explain with local LLM</b> <span class="muted" id="llmNote">(template by default)</span></span></label>
-          <button class="btn ghost" id="loadLlm" type="button" hidden>Load Qwen model</button>
+          <button class="btn ghost" id="loadLlm" type="button">Load Qwen model</button>
         </div>
         <div class="actions">
           <button class="btn primary" id="scoreBtn" type="button">Score transaction</button>
@@ -223,7 +225,7 @@ tbody tr.sel{background:var(--brand-soft)}
         <button class="tab" data-f="await">Awaiting review</button><button class="tab" data-f="done">Reviewed</button></div>
       <span class="sub">Click a row to open it</span></div>
     <div style="overflow-x:auto"><table>
-      <thead><tr><th>Time</th><th>Account (pseudonym)</th><th>Transaction</th><th>Risk</th><th class="hide-sm">Phishing</th><th>Status</th></tr></thead>
+      <thead><tr><th class="hide-sm">Time</th><th>Account (pseudonym)</th><th class="hide-xs">Transaction</th><th>Risk</th><th class="hide-sm">Phishing</th><th>Status</th></tr></thead>
       <tbody id="qBody"><tr><td colspan="6" class="muted" style="text-align:center;padding:28px">No transactions scored yet.</td></tr></tbody>
     </table></div>
   </section>
@@ -256,7 +258,7 @@ function fmtVal(f,v){if(v===undefined||v===null)return null;if(FLAGS.has(f))retu
 const fmtTime=ts=>new Date(ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const hourLabel=h=>`${String(h).padStart(2,'0')}:00${h>=22||h<=5?' 🌙':''}`;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
-async function api(path,opt){const r=await fetch(path,opt);if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.detail?(typeof j.detail==='string'?j.detail:j.detail.map(d=>`${d.loc.slice(-1)}: ${d.msg}`).join('; ')):m}catch(e){}throw new Error(m)}return r.json()}
+async function api(path,opt){let r;try{r=await fetch(path,opt)}catch(e){throw new Error('the FraudLens server is not reachable (is uvicorn running?)')}if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.detail?(typeof j.detail==='string'?j.detail:j.detail.map(d=>`${d.loc.slice(-1)}: ${d.msg}`).join('; ')):m}catch(e){}throw new Error(m)}return r.json()}
 const post=(p,b)=>api(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
 const store={get:(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 
@@ -282,13 +284,17 @@ function payload(){const h=+$('#hour').value;return{step:h+1,type:$('#type').val
  oldbalanceOrg:+$('#oldbalanceOrg').value,newbalanceOrig:+$('#newbalanceOrig').value,nameDest:$('#nameDest').value.trim(),
  oldbalanceDest:+$('#oldbalanceDest').value,newbalanceDest:+$('#newbalanceDest').value,message:$('#message').value.trim()||null,use_llm:$('#useLlm').checked}}
 
-async function score(){const p=payload();
+let scoring=false;
+async function score(){if(scoring)return;const p=payload();
  if(!p.nameOrig||!p.nameDest||!($('#amount').value)){toast('Fill in amount and both account IDs (or pick a scenario).');return}
+ const bad=['amount','oldbalanceOrg','newbalanceOrig','oldbalanceDest','newbalanceDest'].find(k=>!Number.isFinite(p[k])||p[k]<0);
+ if(bad){toast('Amounts and balances must be numbers of 0 or more.');$('#'+bad).focus();return}
+ scoring=true;
  const b=$('#scoreBtn');b.disabled=true;b.innerHTML=`<span class="spinner"></span> ${p.use_llm&&CFG?.llm.status==='ready'?'Scoring + LLM narration…':'Scoring…'}`;
  try{const r=await post('/score',p);current=r.alert_id;lastPayload[r.alert_id]=p;await refresh();showAlert(await api('/alerts/'+r.alert_id),p);
   if(matchMedia('(max-width:1040px)').matches)$('#h-res').scrollIntoView({behavior:'smooth',block:'start'});
   toast(r.flagged?'⚠ Flagged for analyst review':'✓ Not flagged')}
- catch(e){toast('Could not score: '+e.message)} finally{b.disabled=false;b.textContent='Score transaction'}}
+ catch(e){toast('Could not score: '+e.message)} finally{scoring=false;b.disabled=false;b.textContent='Score transaction'}}
 $('#scoreBtn').onclick=score;
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')score()});
 
@@ -378,13 +384,14 @@ function statusCell(a){if(a.feedback){const[l,,cls]=VERDICT[a.feedback];return`<
  return a.flagged?'<span class="pill b-flag">Awaiting review</span>':'<span class="muted small">Not flagged</span>'}
 function renderQueue(){const rows=alerts.filter(a=>filter==='all'||(filter==='flagged'&&a.flagged)||(filter==='await'&&a.flagged&&(!a.feedback||a.feedback==='needs_review'))||(filter==='done'&&a.feedback));
  $('#qBody').innerHTML=rows.length?rows.map(a=>{const t=a.transaction||{};return`<tr data-id="${esc(a.alert_id)}" class="${a.alert_id===current?'sel':''}">
-  <td class="small">${a.created_ts?fmtTime(a.created_ts):'—'}</td><td><code>${esc(a.account_pseudonym)}</code></td>
-  <td class="small">${esc((t.type||'').replace('_',' '))} · ${esc(t.amount_bucket||'')}</td>
+  <td class="small hide-sm">${a.created_ts?fmtTime(a.created_ts):'—'}</td><td><code>${esc(a.account_pseudonym)}</code></td>
+  <td class="small hide-xs">${esc((t.type||'').replace('_',' '))} · ${esc(t.amount_bucket||'')}</td>
   <td><span class="pill b-${esc(a.risk_band)}">${a.risk_score.toFixed(3)} · ${esc(a.risk_band)}</span></td>
   <td class="hide-sm">${a.phishing_context?'<span class="pill b-high">phishing</span>':a.phishing_score!=null?'<span class="muted small">clean</span>':'<span class="muted small">—</span>'}</td>
   <td>${statusCell(a)}</td></tr>`}).join(''):`<tr><td colspan="6" class="muted" style="text-align:center;padding:28px">Nothing here yet.</td></tr>`;
- $$('#qBody tr[data-id]').forEach(r=>r.onclick=async()=>{showAlert(await api('/alerts/'+r.dataset.id),lastPayload[r.dataset.id]);
-  $('#result').scrollIntoView({behavior:'smooth',block:'nearest'})})}
+ $$('#qBody tr[data-id]').forEach(r=>r.onclick=()=>openAlert(r.dataset.id,true))}
+async function openAlert(id,scroll){try{showAlert(await api('/alerts/'+id),lastPayload[id]);if(scroll)$('#result').scrollIntoView({behavior:'smooth',block:'nearest'});return true}
+ catch(e){toast(/unknown alert/.test(e.message)?'Alert not found: '+id:'Could not open alert: '+e.message);return false}}
 $$('#tabs .tab').forEach(t=>t.onclick=()=>{$$('#tabs .tab').forEach(x=>x.classList.remove('on'));t.classList.add('on');filter=t.dataset.f;renderQueue()});
 
 async function refresh(){const[s,al]=await Promise.all([api('/stats'),api('/alerts?flagged_only=false&limit=200')]);alerts=al;
@@ -397,18 +404,19 @@ async function loadConfig(){CFG=await api('/config');
  $('#cModel').parentElement.title=CFG.model_source;$('#cThr').textContent=CFG.threshold.toFixed(3);
  const st=CFG.llm.status, map={ready:['ready','ok'],loading:['loading…','warn'],not_loaded:['not loaded',''],unavailable:['not installed','bad'],error:['error','bad']};
  const [txt,cls]=map[st]||[st,''];$('#cLlm').textContent=txt;$('#cLlmDot').className='dot '+cls;$('#cLlmChip').title=CFG.llm.error||CFG.llm.model;
- $('#loadLlm').hidden=!(st==='not_loaded'||st==='error');$('#useLlm').disabled=st==='unavailable';
+ const lb=$('#loadLlm');lb.disabled=!(st==='not_loaded'||st==='error');lb.textContent={ready:'✓ Qwen model loaded',loading:'Loading model…',unavailable:'LLM not installed',error:'Retry loading model'}[st]||'Load Qwen model';$('#useLlm').disabled=st==='unavailable';
  $('#llmNote').textContent=st==='ready'?`(${CFG.llm.model.split('/').pop()} ready; guard + template fallback)`:st==='loading'?'(loading model, first time can take a minute…)':
   st==='unavailable'?'(transformers not installed)':st==='error'?'(load failed, hover the LLM chip)':'(load the model first; template by default)';
  if(st==='loading')setTimeout(loadConfig,2000)}
-$('#loadLlm').onclick=async()=>{await post('/llm/load',{});toast('Loading local model…');loadConfig()};
-$('#useLlm').onchange=async e=>{if(e.target.checked&&CFG?.llm.status==='not_loaded'){await post('/llm/load',{});toast('Loading local model; the template is used until it is ready');loadConfig()}};
+$('#loadLlm').onclick=async()=>{const lb=$('#loadLlm');lb.disabled=true;lb.textContent='Loading model…';try{await post('/llm/load',{});toast('Loading local model…')}catch(e){toast('Could not start the model: '+e.message)}loadConfig().catch(()=>{})};
+$('#useLlm').onchange=async e=>{if(e.target.checked&&CFG?.llm.status==='not_loaded'){try{await post('/llm/load',{});toast('Loading local model; the template is used until it is ready')}catch(err){toast('Could not start the model: '+err.message)}loadConfig().catch(()=>{})}};
 
 (async()=>{fill(SCEN.A);$$('#scen button')[0].classList.add('on');
  try{await loadConfig();await refresh();
-  const want=(location.hash.match(/alert=([\w-]+)/)||[])[1]||alerts[0]?.alert_id;  // deep link, else newest alert
-  if(want)showAlert(await api('/alerts/'+want),lastPayload[want])}
+  const want=(location.hash.match(/alert=([\w-]+)/)||[])[1];  // deep link, else newest alert
+  if(!(want&&await openAlert(want))&&alerts[0])await openAlert(alerts[0].alert_id)}
  catch(e){toast('API not reachable: '+e.message)}})();
+addEventListener('hashchange',()=>{const id=(location.hash.match(/alert=([\w-]+)/)||[])[1];if(id)openAlert(id,true)});
 setInterval(()=>refresh().catch(()=>{}),15000);
 </script>
 </body>
